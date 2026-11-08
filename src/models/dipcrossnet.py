@@ -1,5 +1,32 @@
+from typing import Optional, Tuple
 import torch
 import torch.nn as nn
+
+DIPCROSSNET_D_MODEL = 128
+DIPCROSSNET_NUM_HEADS = 8
+DIPCROSSNET_DROPOUT = 0.3
+DIPCROSSNET_DEPTH = 1
+
+
+def build_dipcrossnet(
+    stock_dim: int, macro_dim: int, d_model: int = DIPCROSSNET_D_MODEL,
+    num_heads: int = DIPCROSSNET_NUM_HEADS, dropout: float = DIPCROSSNET_DROPOUT,
+    depth: int = DIPCROSSNET_DEPTH,
+) -> nn.Module:
+    return DipCrossNet(
+        stock_dim=stock_dim, macro_dim=macro_dim, d_model=d_model, num_heads=num_heads,
+        dropout=dropout, num_gru_layers=depth, num_lstm_layers=depth, num_cross_layers=depth,
+    )
+
+
+def build_prediction_head(
+    input_dim: int, hidden_dim: int, dropout: float, out_dim: int = 1
+) -> nn.Sequential:
+    return nn.Sequential(nn.Linear(input_dim, hidden_dim), nn.GELU(), nn.Dropout(dropout), nn.Linear(hidden_dim, out_dim))
+
+
+def pool_temporal_sequence(sequence_tensor: torch.Tensor) -> torch.Tensor:
+    return torch.cat([sequence_tensor[:, -1, :], sequence_tensor.mean(dim=1)], dim=-1)
 
 
 # todo: implement these temporary mocks
@@ -19,3 +46,46 @@ class MacroEncoder(nn.Module):
 
     def forward(self, macro_sequence: torch.Tensor) -> torch.Tensor:
         return self.proj(macro_sequence)
+
+
+class CrossAttentionBlock(nn.Module):
+    def __init__(self, d_model: int = 128, num_heads: int = 8, dropout: float = 0.3):
+        super().__init__()
+        self.norm1 = nn.LayerNorm(d_model)
+        self.cross_attn = nn.MultiheadAttention(d_model, num_heads, dropout=dropout, batch_first=True)
+        self.dropout1 = nn.Dropout(dropout)
+        self.norm2 = nn.LayerNorm(d_model)
+        self.ffn = nn.Sequential(
+            nn.Linear(d_model, d_model * 2), nn.GELU(), nn.Dropout(dropout),
+            nn.Linear(d_model * 2, d_model), nn.Dropout(dropout),
+        )
+
+    def forward(self, query: torch.Tensor, key_value: torch.Tensor, return_attn: bool = False) -> Tuple[torch.Tensor, Optional[torch.Tensor]]:
+        attn_out, attn_weights = self.cross_attn(self.norm1(query), key_value, key_value, need_weights=return_attn)
+        hidden = query + self.dropout1(attn_out)
+        return hidden + self.ffn(self.norm2(hidden)), attn_weights
+
+
+class DipCrossNet(nn.Module):
+    def __init__(
+        self, stock_dim: int = 23, macro_dim: int = 14, d_model: int = 128, num_heads: int = 8,
+        dropout: float = 0.3, num_gru_layers: int = 1, num_lstm_layers: int = 1,
+        num_cross_layers: int = 1,
+    ):
+        super().__init__()
+        self.stock_encoder = StockEncoder(stock_dim, d_model, num_heads, dropout, num_gru_layers)
+        self.macro_encoder = MacroEncoder(macro_dim, d_model, dropout, num_lstm_layers)
+        self.cross_layers = nn.ModuleList([CrossAttentionBlock(d_model, num_heads, dropout) for _ in range(num_cross_layers)])
+        self.cross_attn = self.cross_layers[0].cross_attn if len(self.cross_layers) > 0 else None
+        self.classifier_head = build_prediction_head(d_model * 2, d_model, dropout)
+
+    def forward(self, x_stock: torch.Tensor, x_macro: torch.Tensor, return_attn: bool = False) -> Tuple[torch.Tensor, Optional[torch.Tensor]]:
+        fused = self.stock_encoder(x_stock)
+        macro_hidden = self.macro_encoder(x_macro)
+        last_attn = None
+        for idx, layer in enumerate(self.cross_layers):
+            fused, attn = layer(fused, macro_hidden, return_attn=return_attn)
+            if idx == 0 or return_attn:
+                last_attn = attn
+        pooled = pool_temporal_sequence(fused)
+        return self.classifier_head(pooled), last_attn
