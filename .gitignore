@@ -9,6 +9,21 @@ eggs/
 *.egg-info/
 *.egg
 
+checkpoints/*
+!checkpoints/.gitkeep
+*.pt
+*.pth
+*.ckpt
+*.onnx
+*.bin
+
+logs/
+runs/
+wandb/
+mlruns/
+.neptune/
+*.log
+
 .env
 .env.*
 !.env.example
