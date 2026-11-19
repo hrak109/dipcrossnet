@@ -9,6 +9,14 @@ eggs/
 *.egg-info/
 *.egg
 
+data/raw/*
+!data/raw/.gitkeep
+data/processed/*
+!data/processed/.gitkeep
+data/*.npz
+data/*.csv
+data/*.parquet
+
 checkpoints/*
 !checkpoints/.gitkeep
 *.pt

@@ -9,6 +9,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(prog="python run.py", description="DipCrossNet: Macro-Conditioned Deep Learning for Equity Dip Detection")
     sub = parser.add_subparsers(dest="subcommand", required=True)
 
+    p_data = sub.add_parser("data")
+    p_data.add_argument("--tickers", nargs="+", default=None)
+    p_data.add_argument("--no-fred", action="store_true")
+
     p_train = sub.add_parser("train")
     p_train.add_argument("--epochs", type=int, default=10)
     p_train.add_argument("--batch-size", type=int, default=64)
@@ -18,7 +22,10 @@ def main() -> None:
     p_eval.add_argument("--model", type=str, default="dipcross-net.pt")
 
     args = parser.parse_args()
-    if args.subcommand == "train":
+    if args.subcommand == "data":
+        from experiments.sync_data import sync_data
+        sync_data(tickers=args.tickers, refresh_fred=not args.no_fred)
+    elif args.subcommand == "train":
         from experiments.train import run_training
         run_training(epochs=args.epochs, batch_size=args.batch_size, learning_rate=args.lr)
     elif args.subcommand == "eval":
