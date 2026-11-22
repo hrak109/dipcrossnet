@@ -29,23 +29,50 @@ def pool_temporal_sequence(sequence_tensor: torch.Tensor) -> torch.Tensor:
     return torch.cat([sequence_tensor[:, -1, :], sequence_tensor.mean(dim=1)], dim=-1)
 
 
-# todo: implement these temporary mocks
+class Conv1DBlock(nn.Module):
+    def __init__(self, in_channels: int, out_channels: int, kernel_size: int = 3, dropout: float = 0.1):
+        super().__init__()
+        self.conv = nn.Conv1d(in_channels, out_channels, kernel_size=kernel_size, padding=kernel_size // 2)
+        self.norm = nn.LayerNorm(out_channels)
+        self.act = nn.GELU()
+        self.dropout = nn.Dropout(dropout)
+
+    def forward(self, input_tensor: torch.Tensor) -> torch.Tensor:
+        hidden = self.norm(self.conv(input_tensor).transpose(1, 2)).transpose(1, 2)
+        return self.dropout(self.act(hidden))
+
+
 class StockEncoder(nn.Module):
     def __init__(self, in_dim: int, d_model: int = 128, num_heads: int = 8, dropout: float = 0.3, num_gru_layers: int = 1):
         super().__init__()
-        self.proj = nn.Linear(in_dim, d_model)
+        self.conv1 = Conv1DBlock(in_dim, d_model // 2, kernel_size=3, dropout=dropout)
+        self.conv2 = Conv1DBlock(d_model // 2, d_model, kernel_size=5, dropout=dropout)
+        self.gru = nn.GRU(d_model, d_model // 2, num_layers=num_gru_layers, batch_first=True, bidirectional=True, dropout=dropout if num_gru_layers > 1 else 0.0)
+        self.self_attn = nn.MultiheadAttention(d_model, num_heads, dropout=dropout, batch_first=True)
+        self.norm1 = nn.LayerNorm(d_model)
+        self.norm2 = nn.LayerNorm(d_model)
+        self.dropout = nn.Dropout(dropout)
 
     def forward(self, stock_sequence: torch.Tensor) -> torch.Tensor:
-        return self.proj(stock_sequence)
+        hidden = self.conv2(self.conv1(stock_sequence.permute(0, 2, 1))).permute(0, 2, 1)
+        gru_output, _ = self.gru(hidden)
+        hidden = self.norm1(hidden + self.dropout(gru_output))
+        attn_output, _ = self.self_attn(hidden, hidden, hidden)
+        return self.norm2(hidden + self.dropout(attn_output))
 
 
 class MacroEncoder(nn.Module):
     def __init__(self, in_dim: int, d_model: int = 128, dropout: float = 0.3, num_lstm_layers: int = 1):
         super().__init__()
-        self.proj = nn.Linear(in_dim, d_model)
+        self.conv = Conv1DBlock(in_dim, d_model, kernel_size=3, dropout=dropout)
+        self.lstm = nn.LSTM(d_model, d_model // 2, num_layers=num_lstm_layers, batch_first=True, bidirectional=True, dropout=dropout if num_lstm_layers > 1 else 0.0)
+        self.norm = nn.LayerNorm(d_model)
+        self.dropout = nn.Dropout(dropout)
 
     def forward(self, macro_sequence: torch.Tensor) -> torch.Tensor:
-        return self.proj(macro_sequence)
+        hidden = self.conv(macro_sequence.permute(0, 2, 1)).permute(0, 2, 1)
+        lstm_output, _ = self.lstm(hidden)
+        return self.norm(hidden + self.dropout(lstm_output))
 
 
 class CrossAttentionBlock(nn.Module):
