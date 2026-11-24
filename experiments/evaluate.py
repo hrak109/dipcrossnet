@@ -16,7 +16,7 @@ from torch.utils.data import DataLoader
 
 from src.config import ModelConfig, PipelineConfig, TARGET_TICKERS
 from src.data.dataset import create_dataloader, prepare_dataset
-from src.models.dipcrossnet import build_dipcrossnet
+from src.models.dipcrossnet import build_dipcrossnet, build_dipcrossnet_lite
 from src.training.calibration import apply_platt_scaler, collect_model_logits, fit_platt_scaler
 
 CONFIDENCE_TIERS = [
@@ -159,7 +159,7 @@ def plot_signal_lift(df: pd.DataFrame, save_path: Path) -> None:
 
 
 def run_evaluation(
-    model_name: str = "dipcross-net.pt", save_dir: Optional[Path] = None,
+    model_name: str = "dipcross-net.pt", arch: str = "flagship", save_dir: Optional[Path] = None,
 ) -> pd.DataFrame:
     results_dir = save_dir or (PROJECT_ROOT / "results")
     checkpoints_dir = PROJECT_ROOT / "checkpoints"
@@ -172,8 +172,10 @@ def run_evaluation(
 
     model_cfg = ModelConfig()
     stock_dim, macro_dim = train_ds.x_stock.shape[-1], train_ds.x_macro.shape[-1]
-    model: torch.nn.Module = build_dipcrossnet(
-        stock_dim, macro_dim, d_model=model_cfg.hidden_dim, num_heads=model_cfg.num_heads
+    model: torch.nn.Module = (
+        build_dipcrossnet_lite(stock_dim, macro_dim)
+        if arch == "lite"
+        else build_dipcrossnet(stock_dim, macro_dim, d_model=model_cfg.hidden_dim, num_heads=model_cfg.num_heads)
     ).to(device)
 
     ckpt_path = checkpoints_dir / model_name
@@ -207,5 +209,6 @@ def run_evaluation(
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Evaluate DipCrossNet on test set.")
     parser.add_argument("--model", type=str, default="dipcross-net.pt")
+    parser.add_argument("--arch", type=str, default="flagship", choices=["flagship", "lite"])
     args = parser.parse_args()
-    run_evaluation(model_name=args.model)
+    run_evaluation(model_name=args.model, arch=args.arch)

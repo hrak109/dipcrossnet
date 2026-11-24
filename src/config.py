@@ -84,11 +84,11 @@ class ModelConfig:
     macro_input_dim: int = 14
     hidden_dim: int = 128
     num_heads: int = 8
-    dropout: float = 0.3
+    dropout: float = 0.35
     batch_size: int = 64
-    learning_rate: float = 5e-4
-    weight_decay: float = 1e-3
+    learning_rate: float = 2.5e-4
+    weight_decay: float = 2e-3
     epochs: int = 10
-    patience: int = 10
-    focal_gamma: float = 2.0
+    patience: int = 8
+    focal_gamma: float = 2.5
     focal_alpha: float = 0.65

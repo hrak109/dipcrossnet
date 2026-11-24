@@ -19,10 +19,15 @@ def main() -> None:
     p_train = sub.add_parser("train")
     p_train.add_argument("--epochs", type=int, default=10)
     p_train.add_argument("--batch-size", type=int, default=64)
-    p_train.add_argument("--lr", type=float, default=5e-4)
+    p_train.add_argument("--lr", type=float, default=2.5e-4)
+    p_train.add_argument("--arch", type=str, choices=["flagship", "lite"], default="flagship")
 
     p_eval = sub.add_parser("eval")
     p_eval.add_argument("--model", type=str, default="dipcross-net.pt")
+    p_eval.add_argument("--arch", type=str, choices=["flagship", "lite"], default="flagship")
+
+    p_abl = sub.add_parser("ablation", aliases=["experiment"])
+    p_abl.add_argument("--study", type=str, required=True, choices=["ablations", "walk_forward", "all"])
 
     args = parser.parse_args()
     if args.subcommand == "data":
@@ -33,10 +38,19 @@ def main() -> None:
         run_macro_feature_selection(top_k=args.top_k)
     elif args.subcommand == "train":
         from experiments.train import run_training
-        run_training(epochs=args.epochs, batch_size=args.batch_size, learning_rate=args.lr)
+        run_training(epochs=args.epochs, batch_size=args.batch_size, learning_rate=args.lr, arch=args.arch)
     elif args.subcommand == "eval":
         from experiments.evaluate import run_evaluation
-        run_evaluation(model_name=args.model)
+        run_evaluation(model_name=args.model, arch=args.arch)
+    elif args.subcommand in ("ablation", "experiment"):
+        studies = ["ablations", "walk_forward"] if args.study == "all" else [args.study]
+        for s in studies:
+            if s == "ablations":
+                from experiments.ablations import run_all_dynamic_atr_ablations
+                run_all_dynamic_atr_ablations()
+            elif s == "walk_forward":
+                from experiments.walk_forward import run_walk_forward
+                run_walk_forward()
 
 
 if __name__ == "__main__":
