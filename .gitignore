@@ -32,6 +32,9 @@ mlruns/
 .neptune/
 *.log
 
+.ipynb_checkpoints/
+*/.ipynb_checkpoints/*
+
 .env
 .env.*
 !.env.example

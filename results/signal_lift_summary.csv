@@ -1,0 +1,7 @@
+Confidence Tier,Threshold (P >=),Signals,Rebound Precision (%),Falling-Knife Rate (%),Lift vs Base
+Top 5% (Highest Confidence),0.466,803,59.15,40.85,1.4
+Top 10%,0.4516,1606,52.55,47.45,1.24
+Top 20%,0.4296,3211,50.86,49.14,1.2
+Top 30%,0.4191,4816,50.5,49.5,1.19
+Top 50%,0.3976,8026,46.44,53.56,1.1
+All Signals (Unfiltered 100%),0.3018,16052,42.34,57.66,1.0
