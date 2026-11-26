@@ -32,6 +32,25 @@ mlruns/
 .neptune/
 *.log
 
+*.aux
+*.bbl
+*.blg
+*.fls
+*.fdb_latexmk
+*.synctex.gz
+*.out
+*.toc
+*.nav
+*.snm
+*.vrb
+report/*.aux
+report/*.bbl
+report/*.blg
+report/*.log
+report/*.out
+report/*.toc
+report/*.synctex.gz
+
 .ipynb_checkpoints/
 */.ipynb_checkpoints/*
 

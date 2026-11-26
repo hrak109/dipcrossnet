@@ -1,0 +1,243 @@
+\documentclass[10pt,twocolumn,letterpaper]{article}
+
+\usepackage{cvpr}
+\usepackage{times}
+\usepackage{epsfig}
+\usepackage{graphicx}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{booktabs}
+\usepackage{microtype}
+\usepackage[hyphens]{url}
+
+\graphicspath{{./}{figures/}{results/}}
+\emergencystretch=1.5em
+
+\usepackage[pagebackref=true,breaklinks=true,letterpaper=true,colorlinks,bookmarks=false]{hyperref}
+
+\cvprfinalcopy
+
+\def\cvprPaperID{****}
+\def\httilde{\mbox{\tt\raisebox{-.5ex}{\symbol{126}}}}
+
+\ifcvprfinal\pagestyle{empty}\fi
+
+\begin{document}
+
+%%%%%%%%% TITLE
+\title{DipCrossNet: Macro-Conditioned Deep Learning for Equity Dip Detection}
+
+\author{Hee Bae\\
+Georgia Institute of Technology\\
+{\tt\small hbae85@gatech.edu}
+\and
+John D. Roach\\
+Georgia Institute of Technology\\
+{\tt\small jroach41@gatech.edu}
+}
+
+\maketitle
+
+%%%%%%%%% ABSTRACT
+\begin{abstract}
+   Buying a stock after a sharp price drop is risky: sometimes the drop is a temporary panic that quickly bounces back (a ``capitulation dip''), and other times it is the start of a much larger decline (a ``falling knife''). Traditional chart indicators only look at one stock at a time and ignore broader economic stress such as rising interest rates or tightening credit. We present \textbf{DipCrossNet}, a 3-layer (1.08M-parameter) PyTorch neural network that predicts whether an active equity pullback will recover before hitting a volatility-scaled stop-loss over a volatility-adaptive horizon (10--25 trading days). DipCrossNet fuses 60 days of stock microstructure, smart-money accumulation proxies, and market-adjusted residual returns with 14 macroeconomic series using multi-scale 1D convolutions ($k=3,5$), residual 3-layer bidirectional GRU/LSTM encoders, self-attention, and 3 layers of 8-head macro-to-equity cross-attention, trained with Focal Loss, cosine annealing, exponential recency weighting (10-year half-life), top-3 epoch weight averaging, and validation Platt calibration. Under a strict leak-free evaluation pipeline (30-calendar-day embargo, no backward fill, and lagged weekly macro releases) across 39 semiconductor and mega-cap technology stocks ($N=16,052$ test pullbacks), DipCrossNet achieves \textbf{0.5574 ROC-AUC}, \textbf{0.4855 PR-AUC}, the lowest Platt Brier score (\textbf{0.2422}, beating the 0.2441 base-rate Brier), and strictly monotonic confidence-tier lift reaching \textbf{59.15\% Top-5\% rebound precision} (1.40$\times$ base rate) and \textbf{50.86\% Top-20\% precision}, outperforming technical rules (0.5061), tabular gradient boosting (0.5207), 1-layer (0.5368) and 5-layer (0.5358) depth ablations, stock-only ablations (0.4985), and FiLM-gated ablations (0.5568), while reaching \textbf{0.6182 ROC-AUC} during the 2022 bear market.
+
+   \medskip
+   \noindent\textbf{Code:} \href{https://github.gatech.edu/hbae85/cs7643-final-project}{\nolinkurl{github.gatech.edu/hbae85/cs7643-final-project}}\\
+   \noindent\textbf{Video:} \href{https://YOUR_VIEW_ONLY_VIDEO_LINK}{View-Only Walkthrough Video (4--6 min)}
+\end{abstract}
+
+%%%%%%%%% BODY TEXT
+\section{Introduction / Background / Motivation}
+
+\subsection{Problem Statement}
+When a stock falls sharply over several days, traders face a difficult question: is this a temporary overreaction where buyers are about to step in, or will the selloff continue? Our goal is to build a system that looks at a recent stock drop and estimates the chance that the stock will bounce back to a target gain before falling further to a preset loss limit over the following two to five weeks.
+
+\subsection{Current Practice and Limitations}
+Today, retail and quantitative swing traders commonly use single-stock technical rules (such as 14-day RSI $< 30$ or lower Bollinger Band breaks) or tabular tree models. These methods have two major limits:
+\begin{enumerate}
+    \item \textbf{Macro Blindness:} Single-stock rules evaluate price patterns in isolation. A 5\% drop during a calm bull market behaves very differently from a 5\% drop during a Federal Reserve rate-hiking cycle or a credit crunch.
+    \item \textbf{Loss of Temporal Order:} Standard tabular models flatten 60 days of market history into summary statistics, losing the exact sequence of selling climax and intraday buying recovery that sequence-aware architectures preserve.
+\end{enumerate}
+
+\subsection{Practical Impact and Beneficiaries}
+For individual investors, quantitative researchers, and risk managers, avoiding falling knives is often more valuable than finding winners. A reliable dip-quality filter helps reduce exposure to cascading selloffs during market stress while keeping capital available for higher-probability rebounds.
+
+\subsection{Data Sources and Datasheet Summary}
+We construct our dataset from two free, public, anonymized market sources covering \texttt{2004-01-01} through \texttt{2026-11-08} ($\sim$5,750 trading days), following Datasheets for Datasets principles (covering composition, collection, preprocessing, and known limitations such as sector concentration and survivorship bias):
+\begin{itemize}
+    \item \textbf{Yahoo Finance (Equities \& Market Series):} Daily Open, High, Low, Close, and Volume (OHLCV) restricted for project scope and tractability to \textbf{39 semiconductor and mega-cap technology stocks}, plus 13 cross-asset market series (\textsf{SPY}, \textsf{\^{}VIX}, \textsf{\^{}VXN}, \textsf{\^{}VVIX}, \textsf{TLT}, \textsf{HYG}, \textsf{LQD}, \textsf{UUP}, \textsf{CL=F}, \textsf{GLD}, \textsf{HG=F}, \textsf{XLY}, \textsf{XLP}).
+    \item \textbf{FRED (Macroeconomic Series):} 12 Treasury yield, credit spread, financial stress, inflation expectation, and Federal Reserve liquidity series (\textsf{DGS10}, \textsf{DGS2}, \textsf{T10Y2Y}, \textsf{DTB3}, \textsf{T10Y3M}, \textsf{BAMLH0A0HYM2}, \textsf{BAMLC0A0CM}, \textsf{STLFSI4}, \textsf{T5YIE}, \textsf{WALCL}, \textsf{WTREGEN}, \textsf{RRPONTSYD}).
+\end{itemize}
+
+\textbf{Programmatic Ground-Truth Labeling (Dynamic Horizon):} Because neither Yahoo Finance nor FRED labels ``capitulation dips,'' we generate supervised binary labels programmatically using a volatility-adjusted \textbf{Triple-Barrier Method}~\cite{lopezdeprado2018}. First, we detect active pullbacks where $\text{Close}_t$ drops at least $\max(2.0\%,\; 1.5 \times \text{ATR}_{14,t}/\text{Close}_t)$ below its 20-day rolling high, where $\text{ATR}_{14,t}$ is the 14-day Average True Range (a measure of daily price volatility) and $\text{ATR}\%_t = \text{ATR}_{14,t}/\text{Close}_t$. Next, because recovery speed differs across stocks and regimes, we assign each pullback a \textbf{volatility-scaled dynamic horizon} $H_t = \text{clip}(\text{round}(15 \times 0.02 / \text{ATR}\%_t), 10, 25)$ trading days (shorter 10-day windows for fast, high-volatility movers; up to 25-day windows for calmer mega-caps). Scanning $[t+1, t+H_t]$, we set an upper profit target at $+2.0 \times \text{ATR}\%$ (min $+2\%$) and a lower stop-loss at $-1.0 \times \text{ATR}\%$ (min $-1\%$). Whichever barrier is touched first assigns label $1$ (true rebound) or $0$ (falling knife). This yields \textbf{109,743} post-embargo labeled pullback events split chronologically \textbf{70\% / 15\% / 15\%} (\texttt{77,511 / 16,180 / 16,052}) with a \textbf{30-calendar-day embargo} between splits to purge overlapping forward labels across boundaries. All series use forward-fill only (no backward fill), and weekly FRED series (\texttt{WALCL}, \texttt{WTREGEN}, \texttt{STLFSI4}) are shifted by 1 observation for publication lag.
+
+\textbf{Why the Empirical Base Rate Is $\sim$41--42\%:} The base rate is computed directly from the data as $\text{mean}(y_{\text{true}})$ (\textbf{41.41\%} train, \textbf{42.34\%} test). It is below 50\% because our profit target ($+2\times\text{ATR}$) is twice as far away as our stop-loss ($-1\times\text{ATR}$): in a driftless 50/50 random walk (Gambler's Ruin), the closer stop-loss is hit first $2/3$ of the time ($1/(2+1) = 33.3\%$ win rate), and positive long-term equity drift lifts the real-world rebound rate to $\sim$41--42\%.
+
+%-------------------------------------------------------------------------
+\section{Approach}
+
+\subsection{Input Representations}
+For every pullback on day $t$, DipCrossNet receives two strictly historical 60-day sequences sliced over $[t-60, t-1]$ (no information from day $t$ onward enters the window):
+\begin{itemize}
+    \item \textbf{Stock Tensor ($[B, 60, 23]$):} 13 base features (1--20 day log returns, candlestick body and wicks, ATR, Bollinger bandwidth and \%B, RSI, relative volume), 4 smart-money accumulation proxies (Close Location Value, 20-day Chaikin Money Flow, 10-day up/down volume ratio, 20-day downside skew), and 6 market-relative / causal \texttt{SPY}-beta residual return features.
+    \item \textbf{Macro Tensor ($[B, 60, 14]$):} 14 stationary macro and cross-asset features selected via \textbf{Mutual Information} (\texttt{mutual\_info\_classif}) followed by $|r| > 0.85$ collinearity pruning strictly on data $\le$ \texttt{2020-12-31}.
+\end{itemize}
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\linewidth]{figure1_attention_heatmap.png}
+    \caption{Mean Macro-to-Equity cross-attention matrix from our chosen DipCrossNet averaged across all $N = 16,052$ out-of-sample test pullbacks (last 20 trading days, $t-20$ through $t-1$). Attention concentrates strongly on recent macro transitions ($t-5$ to $t-2$).}
+    \label{fig:attn}
+\end{figure}
+
+\subsection{Architecture and Component Justifications}
+We hypothesized that conditioning sequential equity pullback patterns directly on macroeconomic trajectories via cross-attention would outperform stock-only rules and flattened tabular trees by letting the model weigh a selloff differently during calm markets versus systemic stress. Our approach adapts dual-stream temporal cross-attention to volatility-adaptive equity dip detection and is implemented from scratch in PyTorch (\textbf{DipCrossNet}, \textbf{1,078,913} learned parameters, $d=128$, 3 cross-attention layers, 8 heads) with no pretrained weights, alongside a compact 1-layer ablation (\textsf{DipCrossNet-Lite}, 56.3k parameters, $d=48$, 4 heads); we use \texttt{scikit-learn} only for feature selection (\texttt{mutual\_info\_classif}), the \textsf{HistGradientBoosting} baseline, and post-hoc Platt calibration, and \texttt{yfinance}/FRED for data ingestion. Controlled ablations (\texttt{1L/3L/5L}, \texttt{w/o Macro}, \texttt{+FiLM}, \texttt{Reduced 13+14}) directly isolate depth, macro conditioning, gating, and feature contributions:
+\begin{enumerate}
+    \item \textbf{Multi-Scale 1D Convolutions \& Residual Encoders:} The stock encoder applies stacked 1D convolutions ($k=3$ for 3-day candlestick reversals and $k=5$ for 1-week selloff waves) with \texttt{LayerNorm} and \texttt{GELU}, followed by a residual 3-layer bidirectional GRU and 8-head self-attention. The macro encoder applies a 1D convolution ($k=3$) and a residual 3-layer bidirectional LSTM ($d=128$). We pair a \textbf{BiGRU for stocks} (2 gates, $\sim$25\% fewer recurrent parameters, suited to fast, noisy short-term reversals) with a \textbf{BiLSTM for macro} (dedicated cell-state highway suited to slow, persistent multi-week economic regimes). We use \texttt{LayerNorm} instead of \texttt{BatchNorm1d} to avoid statistics drift across calm vs.\ crash regimes, and \texttt{GELU} instead of \texttt{ReLU} to preserve smooth negative gradients for negative returns. Because the entire 60-day input $[t-60, t-1]$ precedes day $t$, bidirectional encoding over historical bars introduces \emph{zero} future target leakage.
+    \item \textbf{3-Layer 8-Head Cross-Attention Fusion:} Three stacked pre-norm Multi-Head Cross-Attention blocks ($8$ heads, 16D/head; Fig.~\ref{fig:attn}) use equity states as Queries and macro states as Keys/Values, allowing distinct heads to specialize across volatility, credit, rates, and liquidity subspaces, each followed by a residual feed-forward network ($128\rightarrow256\rightarrow128$).
+    \item \textbf{Dual Temporal Pooling \& Deep Classification Head:} We concatenate the final time step (\texttt{last\_step}, capturing the immediate $t-1$ capitulation state) and the 60-day mean (\texttt{mean\_step}, capturing the broader 3-month regime) into $\mathbb{R}^{256}$ with zero extra parameters, fed into a 3-layer \texttt{Linear--LayerNorm--GELU--Dropout} head predicting rebound logits.
+    \item \textbf{Regularized Training \& Post-Hoc Calibration:} DipCrossNet is trained with \textsf{FocalLoss} ($\alpha=0.65, \gamma=2.5$) to focus gradient updates on hard boundary pullbacks, combined with \textbf{exponential recency weighting} (10-year half-life, batch-normalized to mean $1.0$, emphasizing modern market microstructure without discarding older crises), AdamW (lr $=2.5\times10^{-4}$, weight decay $=2\times10^{-3}$, dropout $=0.35$, batch size $=64$, 10 epochs, all hyperparameters tuned via chronological validation ROC-AUC), \textsf{CosineAnnealingLR}, and \textbf{top-3 epoch weight averaging} by validation ROC-AUC to find flatter optima and improve generalization~\cite{izmailov2018averaging}. Because Focal Loss compresses raw probabilities toward $0.50$, post-hoc Platt scaling (a 2-parameter 1D logistic regression fit outside the neural network on validation logits) calibrates outputs into probabilities, which are then ranked using non-learned quantile-tier thresholds.
+\end{enumerate}
+
+\subsection{Anticipated Problems and Early Failures}
+Before adding our training regularizers, our 1.08M-parameter 3-layer \textsf{DipCrossNet} initially overfit severely under single-epoch early stopping and uniform 20-year weighting (collapsing to 0.4822 ROC-AUC), while \textsf{FocalLoss} compressed raw probabilities toward $0.50$. Introducing \textsf{CosineAnnealingLR}, 10-year exponential recency weighting, top-3 epoch weight averaging, and validation Platt calibration resolved this overfitting and lifted our chosen \textsf{DipCrossNet} to our clear top performer (0.5574 ROC-AUC, 0.2422 Brier). Earlier iterations also exposed three pipeline pitfalls: (1) silent leakage traps from row-count embargoes, \texttt{.bfill()}, and unlagged weekly FRED series; (2) fixed percentage pullbacks and rigid 15-day horizons that flooded volatile chipmakers with routine noise (fixed via ATR-scaled pullbacks and dynamic 10--25d horizons); and (3) 252-day rolling Z-scoring, which attenuated absolute regime levels once targets were already volatility-scaled, and which we removed after controlled ablations.
+
+%-------------------------------------------------------------------------
+\section{Experiments and Results}
+\label{sec:results}
+
+\begin{figure*}[t]
+    \centering
+    \includegraphics[width=\textwidth]{figure2_pr_roc_curves.png}
+    \caption{Out-of-sample Precision-Recall and ROC curves for the chosen DipCrossNet model ($N = 16,052$ test pullbacks).}
+    \label{fig:pr_roc}
+\end{figure*}
+
+\subsection{How We Measure Success}
+Because a dip classifier only scores entry quality and has no learned exit policy, portfolio returns alone can be distorted by cash utilization in bull markets. We therefore evaluate directly on \textbf{ROC-AUC, PR-AUC, Platt-calibrated Brier score, and Top-$K\%$ rebound precision lift}, supplemented by a 6-fold expanding walk-forward evaluation across market regimes.
+
+\subsection{Fair Model Comparison and Ablations}
+Table~\ref{tab:main_comp} compares all baselines and controlled 3L ablations on the \textbf{exact same Dynamic-ATR ($1.5\times$) + Dynamic-Horizon (10--25d) split} ($N=16,052$ test events, 42.34\% base rate, constant base-rate Brier $= 0.2441$, 30-day calendar embargo, Platt-calibrated):
+\begin{itemize}
+    \item \textbf{Chosen DipCrossNet vs.\ Baselines:} Our frozen \textbf{DipCrossNet (3L, 23+14, 1.08M params)} achieves \textbf{0.5574 ROC-AUC} (closely matching its 0.5546 validation ROC-AUC, confirming no validation-to-test overfitting), \textbf{0.4855 PR-AUC} (Fig.~\ref{fig:pr_roc}), the best Platt Brier score (\textbf{0.2422}, clearly beating the 0.2441 base-rate Brier), and the highest Top-20\% precision (\textbf{50.86\%}), outperforming Technical Rules (0.5061 ROC-AUC) and \textsf{HistGradientBoosting} (0.5207 ROC-AUC, 0.2446 Brier, 47.09\% Top-20\%).
+    \item \textbf{Depth \& Overfitting Curve (1L $\rightarrow$ 3L $\rightarrow$ 5L):} Varying network depth reveals a clean inverted-U generalization curve consistent with prior empirical asset pricing findings that moderate-depth neural networks outperform deeper architectures under financial noise~\cite{gu2020empirical}: the 1-layer \textsf{DipCrossNet-Lite} (56.3k params) underfits at \textbf{0.5368 ROC-AUC} ($-0.0206$), our chosen 3-layer model (1.08M) peaks at \textbf{0.5574 ROC-AUC} and \textbf{0.2422 Brier}, and scaling further to 5 layers (1.69M) overfits back down to \textbf{0.5358 ROC-AUC} ($-0.0216$), confirming 3 layers as the optimal capacity sweet spot.
+    \item \textbf{Controlled 3-Layer Component \& Feature Ablations:} Changing one factor at a time directly on 3L \textsf{DipCrossNet} confirms each design choice: removing the macro stream (\texttt{3L w/o Macro}, 377.5k params) collapses ROC-AUC to \textbf{0.4985} ($-0.0589$) and Top-20\% precision to \textbf{43.44\%}, proving macro cross-attention is essential; adding a Feature-wise Linear Modulation (FiLM) macro gate (\texttt{3L +FiLM}, 1.16M) adds 82.6k parameters while degrading PR-AUC (0.4780), Brier (0.2430), and Top-20\% (48.89\%); and removing smart-money/residual features (\texttt{3L Reduced 13+14}) performs comparably overall---edging out \texttt{23+14} slightly on global ROC-AUC (0.5587 vs.\ 0.5574) and PR-AUC (0.4933 vs.\ 0.4855), while \texttt{23+14} holds a modest edge in calibration (\textbf{0.2422} vs.\ 0.2434 Brier) and Top-20\% precision (\textbf{50.86\%} vs.\ 49.05\%). This suggests that a 3-layer multi-scale encoder already extracts much of the short-horizon microstructure signal directly from the 13 reduced OHLCV features, with explicit smart-money and residual features providing a modest boost in high-confidence ranking.
+\end{itemize}
+
+\begin{table}[t]
+\centering
+\caption{Fair Dynamic-ATR + Dynamic-Horizon ablations ($N=16,052$).}
+\label{tab:main_comp}
+\setlength{\tabcolsep}{3.5pt}
+\resizebox{\linewidth}{!}{
+\begin{tabular}{lccccc}
+\toprule
+Model & Params & ROC-AUC & PR-AUC & Brier & Top-20\% \\
+\midrule
+Technical Rules (RSI+BB) & --- & 0.5061 & 0.4245 & 0.2850 & --- \\
+HistGradientBoosting (23+14) & --- & 0.5207 & 0.4638 & 0.2446 & 47.09\% \\
+DipCrossNet-Lite (1L, 23+14) & 56.3k & 0.5368 & 0.4530 & 0.2441 & 48.55\% \\
+DipCrossNet (3L, w/o Macro) & 377.5k & 0.4985 & 0.4262 & 0.2453 & 43.44\% \\
+DipCrossNet (3L, Reduced 13+14) & 1.08M & \textbf{0.5587} & \textbf{0.4933} & 0.2434 & 49.05\% \\
+DipCrossNet (3L, +FiLM) & 1.16M & 0.5568 & 0.4780 & 0.2430 & 48.89\% \\
+\textbf{DipCrossNet (Chosen 3L, 23+14)} & \textbf{1.08M} & 0.5574 & 0.4855 & \textbf{0.2422} & \textbf{50.86\%} \\
+DipCrossNet (5L, 23+14) & 1.69M & 0.5358 & 0.4819 & 0.2427 & 50.73\% \\
+\bottomrule
+\end{tabular}
+}
+\end{table}
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\linewidth]{figure3_calibration_reliability.png}
+    \caption{Platt-calibrated probability reliability diagram across 10 quantile deciles on the out-of-sample test set (Brier = 0.2422).}
+    \label{fig:calibration}
+\end{figure}
+
+\subsection{Signal Lift, Calibration, and Qualitative Attention}
+Because short-horizon equity dip recovery carries high irreducible noise, Platt-calibrated probabilities cluster in $[0.30, 0.47]$ near the $42.34\%$ base rate (Fig.~\ref{fig:calibration}). Consequently, DipCrossNet functions as a \textbf{ranking / quantile filter} rather than a rigid $P \ge 0.50$ binary classifier. Table~\ref{tab:lift} and Fig.~\ref{fig:signal_lift} demonstrate \textbf{strictly monotonic precision improvement} across every single confidence tier: selecting the Top 5\% ($P \ge 0.4660$) lifts rebound precision to \textbf{59.15\%} (\textbf{1.40$\times$} base rate), Top 10\% reaches \textbf{52.55\%} (\textbf{1.24$\times$}), and Top 20\% reaches \textbf{50.86\%} (\textbf{1.20$\times$}). Qualitatively, the out-of-sample cross-attention heatmap (Fig.~\ref{fig:attn}) shows that DipCrossNet concentrates attention on recent 2--5 day macro transitions ($t-5$ to $t-2$) rather than attending uniformly across the 60-day history, confirming that short-term macro shifts drive its dip-quality assessments.
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\linewidth]{figure4_signal_lift.png}
+    \caption{Strictly monotonic out-of-sample rebound precision and lift across chosen DipCrossNet confidence tiers ($N = 16,052$).}
+    \label{fig:signal_lift}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\caption{Chosen DipCrossNet signal lift by confidence tier ($N = 16,052$).}
+\label{tab:lift}
+\resizebox{\linewidth}{!}{
+\begin{tabular}{lcccc}
+\toprule
+Tier & Threshold ($P \ge$) & Signals & Rebound Prec. & Lift \\
+\midrule
+Top 5\% & 0.4660 & 803 & \textbf{59.15\%} & \textbf{1.40$\times$} \\
+Top 10\% & 0.4516 & 1,606 & 52.55\% & 1.24$\times$ \\
+Top 20\% & 0.4296 & 3,211 & 50.86\% & 1.20$\times$ \\
+Top 30\% & 0.4191 & 4,816 & 50.50\% & 1.19$\times$ \\
+Top 50\% & 0.3976 & 8,026 & 46.44\% & 1.10$\times$ \\
+All (100\%) & 0.3018 & 16,052 & 42.34\% & 1.00$\times$ \\
+\bottomrule
+\end{tabular}
+}
+\end{table}
+
+\subsection{6-Fold Expanding Walk-Forward (2020--2026)}
+To verify generalization across distinct market regimes ($N=36,343$ total out-of-sample events, 30-day calendar embargo), we retrained our chosen DipCrossNet on an expanding annual window from 2020 through 2026 (Table~\ref{tab:wf}). Because each annual fold fits its own 1-year Platt calibrator on the preceding year's base rate, we summarize overall performance via the \textbf{event-weighted mean} across folds, avoiding cross-year prior-shift offsets. DipCrossNet achieves positive separation in \textbf{5 of 6 annual regimes} with an event-weighted mean of \textbf{0.5423 ROC-AUC} and \textbf{0.4747 PR-AUC} (vs.\ 42.18\% base rate), peaking during systemic macro shocks---\textbf{0.6182 ROC-AUC} in the 2022 Fed-tightening bear market, \textbf{0.5693} in 2023, and \textbf{0.5672} in the 2020 COVID crash---when interest rates, volatility, and credit spreads dominate dip outcomes. Performance softens in 2025--2026 (0.4894 ROC-AUC, 39.21\% base rate) because this walk-forward fold selects its top-3 checkpoints using \emph{only} the calm 2024 validation year (0.5011 ROC-AUC, minimal macro stress); by contrast, when validated over 2020--2023 on the main split, the exact same architecture achieves 0.5574 ROC-AUC over 2023--2026.
+
+\begin{table}[t]
+\centering
+\caption{6-fold expanding walk-forward results (2020--2026).}
+\label{tab:wf}
+\setlength{\tabcolsep}{3.5pt}
+\resizebox{\linewidth}{!}{
+\begin{tabular}{lccccc}
+\toprule
+Fold (Regime) & Events & Base Rate & ROC-AUC & PR-AUC & Platt Brier \\
+\midrule
+2020 (COVID) & 4,540 & 50.31\% & 0.5672 & \textbf{0.5542} & 0.2493 \\
+2021 & 4,790 & 44.70\% & 0.5395 & 0.5019 & 0.2470 \\
+2022 (Bear) & 6,730 & 33.68\% & \textbf{0.6182} & 0.4725 & 0.2799 \\
+2023 & 4,934 & 45.93\% & 0.5693 & 0.5474 & 0.2645 \\
+2024 & 5,777 & 45.30\% & 0.5011 & 0.4701 & 0.2537 \\
+2025--2026 & 9,572 & 39.21\% & 0.4894 & 0.3901 & \textbf{0.2458} \\
+\midrule
+Weighted Mean OOS & 36,343 & 42.18\% & \textbf{0.5423} & \textbf{0.4747} & 0.2565 \\
+\bottomrule
+\end{tabular}
+}
+\end{table}
+
+%-------------------------------------------------------------------------
+\section{Conclusion and Future Work}
+Our chosen DipCrossNet (3L, 1.08M parameters) demonstrates that a properly regularized 3-layer multi-scale Conv1D, GRU/LSTM, and 8-head macro cross-attention architecture outperforms classical technical rules, tabular gradient boosting, 1-layer and 5-layer depth ablations, stock-only models, and FiLM-gated ablations---achieving 0.5574 ROC-AUC, 0.4855 PR-AUC, the lowest Platt Brier score (0.2422), and strictly monotonic lift up to 59.15\% Top-5\% rebound precision (50.86\% Top-20\%), with peak walk-forward separation during macro bear markets (0.6182 ROC-AUC in 2022). Key project restrictions include: (1) limiting the stock universe to 39 semiconductor and mega-cap technology stocks for simplicity (introducing sector concentration and survivorship bias), (2) relying strictly on free public data (Yahoo Finance and FRED), and (3) sensitivity to single-year calm validation windows (as seen in the 2025--2026 walk-forward fold). Future work will address these via multi-year validation windows, multi-seed ensembling, incorporating paid institutional datasets (point-in-time index constituents, intraday order-book/options flow, and earnings-date feeds), and expanding cross-sector coverage.
+
+%-------------------------------------------------------------------------
+\section{Work Division}
+
+\begin{table*}[t]
+\centering
+\begin{tabular}{|p{3.1cm}|p{3.9cm}|p{9.0cm}|}
+\hline
+Student Name & Contributed Aspects & Details \\
+\hline\hline
+Hee Bae (\texttt{hbae85}) & Cross-Attention Fusion, Training \& Evaluation & Implemented DipCrossNet cross-attention fusion and classification head, designed training regularization and Platt calibration, and ran ablation and walk-forward experiments. \\
+\hline
+John D. Roach (\texttt{jroach41}) & Data, Features, Baselines \& Sequence Encoders & Contributed to Yahoo Finance and FRED data ingestion, Triple-Barrier labeling and chronological splits, equity and macro feature engineering, classical and tree-based baselines, and the DipCrossNet stock and macro sequence encoders. \\
+\hline
+\end{tabular}
+\caption{Contributions of team members.}
+\label{tab:contributions}
+\end{table*}
+
+Work was divided cleanly across the end-to-end pipeline so both team members contributed substantively to the technical implementation and evaluation (Table~\ref{tab:contributions}). John D.\ Roach focused on data ingestion, Triple-Barrier labeling, equity and macro feature engineering, baseline models, and the DipCrossNet stock and macro sequence encoders. Hee Bae focused on cross-attention fusion and classification head, training regularization, Platt calibration, and ablation and walk-forward experimentation. Both members collaborated on writing the final report and presenting their respective sections in the walkthrough video.
+
+{\small
+\bibliographystyle{ieeetr}
+\bibliography{egbib}
+}
+
+\end{document}
