@@ -20,3 +20,9 @@ python run.py train
 python run.py eval
 python run.py ablation --study all
 ```
+
+## Unit Tests
+
+```bash
+python -m unittest discover -s tests -v
+```
