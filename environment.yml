@@ -1,4 +1,4 @@
-name: cs7643
+name: dipcrossnet
 channels:
   - pytorch
   - nvidia

@@ -29,11 +29,7 @@
 
 \author{Hee Bae\\
 Georgia Institute of Technology\\
-{\tt\small hbae85@gatech.edu}
-\and
-John D. Roach\\
-Georgia Institute of Technology\\
-{\tt\small jroach41@gatech.edu}
+{\tt\small hb2.sdg@gmail.com}
 }
 
 \maketitle
@@ -43,8 +39,7 @@ Georgia Institute of Technology\\
    Buying a stock after a sharp price drop is risky: sometimes the drop is a temporary panic that quickly bounces back (a ``capitulation dip''), and other times it is the start of a much larger decline (a ``falling knife''). Traditional chart indicators only look at one stock at a time and ignore broader economic stress such as rising interest rates or tightening credit. We present DipCrossNet, a 3-layer PyTorch neural network that predicts whether an active equity pullback will recover before hitting a volatility-scaled stop-loss over a volatility-adaptive horizon (10--25 trading days). DipCrossNet fuses 60 days of equity price, accumulation, and residual return features with 14 macroeconomic series using multi-scale 1D convolutions, residual bidirectional GRU/LSTM encoders, self-attention, and 3 layers of 8-head macro-to-equity cross-attention, trained with Focal Loss, cosine annealing, recency weighting, top-3 epoch weight averaging, and Platt calibration. Evaluated chronologically with a 30-day embargo across 39 semiconductor and mega-cap technology stocks ($N=16,052$ test pullbacks), DipCrossNet achieves 0.557 ROC-AUC, 0.486 PR-AUC, and 0.242 Brier score, with monotonic confidence-tier lift reaching 59.2\% Top-5\% rebound precision. It outperforms technical rules, gradient boosting, depth ablations, and stock-only variants, and reaches 0.618 ROC-AUC during the 2022 bear market.
 
    \medskip
-   \noindent\textbf{Code:} \href{https://github.gatech.edu/hbae85/cs7643-final-project}{\nolinkurl{github.gatech.edu/hbae85/cs7643-final-project}}\\
-   \noindent\textbf{Video:} \href{https://gtvault-my.sharepoint.com/:v:/r/personal/hbae85_gatech_edu/_layouts/15/stream.aspx?id=\%2Fpersonal\%2Fhbae85\%5Fgatech\%5Fedu\%2FDocuments\%2FDL\%20Final\%20Video\%2Emov&share=cQrzU8mW0fwjR7ct2JSNineiEgUDznlBcG\%5FRG78F3yA59NmvkA}{View-Only Walkthrough Video (4--6 min)}
+   \noindent\textbf{Code:} \href{https://github.com/hrak109/dipcrossnet}{\nolinkurl{github.com/hrak109/dipcrossnet}}
 \end{abstract}
 
 %%%%%%%%% BODY TEXT
@@ -214,26 +209,6 @@ Weighted Mean OOS & 36,343 & 42.18\% & 0.5423 & 0.4747 & 0.2565 \\
 %-------------------------------------------------------------------------
 \section{Conclusion and Future Work}
 DipCrossNet demonstrates that a regularized 3-layer Conv1D, GRU/LSTM, and macro cross-attention architecture outperforms technical rules, gradient boosting, depth ablations, and stock-only variants on out-of-sample dip prediction, reaching peak separation during macro bear markets. Key limitations include restricting the universe to 39 semiconductor and mega-cap tech stocks, relying strictly on free Yahoo Finance and FRED data, and sensitivity to single-year calm validation windows. Future work will explore multi-year validation, multi-seed ensembling, richer market microstructure feeds, and broader cross-sector coverage.
-
-%-------------------------------------------------------------------------
-\section{Work Division}
-
-\begin{table*}[t]
-\centering
-\begin{tabular}{|p{3.1cm}|p{3.9cm}|p{9.0cm}|}
-\hline
-Student Name & Contributed Aspects & Details \\
-\hline\hline
-Hee Bae (hbae85) & Data, Features, Baselines, Encoders, Fusion, Training \& Evaluation & Implemented Yahoo Finance and FRED data ingestion, Triple-Barrier labeling and chronological splits, equity and macro feature engineering, classical and tree-based baselines, DipCrossNet stock and macro sequence encoders, cross-attention fusion and classification head, training regularization and Platt calibration, ablation and walk-forward experiments, final report, and walkthrough video. \\
-\hline
-John D. Roach (jroach41) & None & None \\
-\hline
-\end{tabular}
-\caption{Contributions of team members.}
-\label{tab:contributions}
-\end{table*}
-
-Hee Bae completed the full end-to-end implementation and evaluation (Table~\ref{tab:contributions}), including Yahoo Finance and FRED data ingestion, Triple-Barrier labeling and chronological splits, equity and macro feature engineering, classical and tree-based baselines, DipCrossNet stock and macro sequence encoders, cross-attention fusion and classification head, training regularization, Platt calibration, ablation and walk-forward experimentation, the final report, and the walkthrough video. John D.\ Roach made no contributions to this project.
 
 {\small
 \bibliographystyle{ieeetr}
